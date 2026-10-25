@@ -1,13 +1,8 @@
-// Puts the monsters into the spreadsheet so GET /characters/random returns real
-// data instead of falling back to DEFAULT_MONSTER. Safe to run more than once:
-// an id that is already there is skipped, so re-running never doubles a row.
-//
-// Usage: npm run seed
+// Populates the monsters so /characters/random returns real data.
+// Safe to re-run: existing ids are skipped. Usage: npm run seed
 const store = require('../utils/store');
 
-// ids are slugs because utils/validators.js accepts letters, numbers, hyphen
-// and underscore, and "monster_1" is referenced by DEFAULT_MONSTER and the
-// README. Keep that one.
+// "monster_1" is referenced by DEFAULT_MONSTER, so keep that id.
 const MONSTERS = [
     { id: 'monster_1', name: 'Dragon', atk: 15, intelligence: 15, health: 75, img: 'dragon.png' },
     { id: 'monster_2', name: 'Goblin', atk: 25, intelligence: 8, health: 40, img: 'goblin.png' },

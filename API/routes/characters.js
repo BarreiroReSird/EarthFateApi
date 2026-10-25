@@ -18,8 +18,7 @@ const assertValid = (check) => {
     if (!check.valid) throw AppError.badRequest(check.message);
 };
 
-// Validates the id before it ever reaches the database, so a malformed id is a
-// 400 instead of a database error.
+// Validate before hitting the sheet, so a bad id is a 400.
 const findCharacterOrFail = async (id) => {
     assertValid(validateResourceId(id));
 
@@ -29,9 +28,7 @@ const findCharacterOrFail = async (id) => {
     return character;
 };
 
-// Answering 404 instead of 403 keeps the API from confirming that a character
-// owned by someone else exists. The attempt still gets logged: a 404 hides the
-// resource from the caller, not from whoever watches the logs for probes.
+// 404 rather than 403 so the API doesn't confirm someone else's character exists.
 const assertOwnership = (character, req) => {
     if (character.idPlayer !== req.user.id) {
         logger.warn(

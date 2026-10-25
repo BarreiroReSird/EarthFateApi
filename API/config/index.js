@@ -17,14 +17,8 @@ const CORS_ORIGINS = (process.env.CORS_ORIGIN || '')
     .map((origin) => origin.trim())
     .filter(Boolean);
 
-// A wildcard in production would let any site on the internet call this API
-// from a browser on behalf of a logged-in user, so it fails here rather than
-// shipping quietly. A read-only public API would be the exception, and this one
-// is not: everything except /health and /characters/random needs a token.
-//
-// The list is matched exactly, so a pattern like "*.example.com" never matches
-// anything at all. Rejecting it here turns that silent breakage into a boot
-// error, and it is also the one way to make a permissive-looking value safe.
+// Production requires exact https origins; fail at boot instead of silently
+// shipping a CORS setup that never matches.
 if (isProduction) {
     if (CORS_ORIGINS.length === 0) {
         throw new Error(
@@ -33,9 +27,7 @@ if (isProduction) {
     }
 
     for (const origin of CORS_ORIGINS) {
-        // "https://*.example.com" parses as a perfectly valid URL, so it would
-        // pass every other check here and then never match a single request.
-        // Any wildcard is rejected instead of being silently useless.
+        // A wildcard parses as a URL but never matches an Origin header.
         if (origin.includes('*')) {
             throw new Error(
                 `FATAL SECURITY ERROR: CORS_ORIGIN entry "${origin}" is a pattern. List each origin in full, e.g. https://game.example.com,https://www.example.com`,
@@ -51,9 +43,7 @@ if (isProduction) {
             );
         }
 
-        // Plain HTTP in production would let the origin be reached in the clear,
-        // and a path or port suffix means the value is not what will be compared
-        // against the browser's Origin header, so it would silently never match.
+        // Must be a bare https origin, or CORS will never match it.
         if (parsed.protocol !== 'https:') {
             throw new Error(
                 `FATAL SECURITY ERROR: CORS_ORIGIN entry "${origin}" must use https in production!`,
@@ -77,10 +67,7 @@ const parseMaxRequests = (envKey, fallback) => {
     return !isNaN(parsed) && parsed > 0 ? parsed : fallback;
 };
 
-// Number of reverse proxies in front of the app. It has to be right, because
-// Express reads the client IP from X-Forwarded-For only for the hops it trusts.
-// Too low and every visitor shares one rate-limit bucket; `true` trusts the
-// header from anyone and lets a client forge its own IP to bypass the limits.
+// Must match the real proxy count, or clients share one rate-limit bucket.
 const parseTrustProxy = () => {
     const raw = process.env.TRUST_PROXY;
     if (raw === undefined || raw === '' || raw === 'false') return false;
@@ -107,11 +94,7 @@ module.exports = {
     JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '24h',
     BCRYPT_SALT_ROUNDS: saltRounds,
     EXPRESS_JSON_LIMIT: '10kb',
-    // Google Sheets is the datastore: the spreadsheet holds the rows and
-    // utils/store.js is the only file that knows how to talk to it. The id is
-    // the middle segment of the spreadsheet URL, and the credentials come from
-    // a service account key (either the two fields copied out of it, or the
-    // whole JSON pasted on one line).
+    // Google Sheets is the datastore; utils/store.js is the only file that talks to it.
     GOOGLE_SHEET_ID: process.env.GOOGLE_SHEET_ID || '',
     GOOGLE_SERVICE_ACCOUNT_EMAIL: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '',
     GOOGLE_PRIVATE_KEY: process.env.GOOGLE_PRIVATE_KEY || '',
@@ -160,11 +143,7 @@ module.exports = {
     },
     HSTS: {
         MAX_AGE: 15552000,
-        // includeSubDomains and preload are both irreversible in practice: a
-        // browser that has seen the header will refuse plain HTTP to the domain
-        // and its subdomains for as long as max-age lasts, and preload makes it
-        // near-impossible to undo. Both stay off unless someone knows the whole
-        // domain is on HTTPS, including things like internal admin hosts.
+        // Off by default: both options are hard to undo once deployed.
         INCLUDE_SUBDOMAINS: parseBooleanEnv('HSTS_INCLUDE_SUBDOMAINS', false),
         PRELOAD: parseBooleanEnv('HSTS_PRELOAD', false),
     },

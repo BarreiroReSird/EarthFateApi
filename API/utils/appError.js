@@ -1,6 +1,4 @@
-// The message is sent to the client verbatim by the error handler, so it must
-// always be a short literal written here. Never pass a database message or
-// anything taken from an error object: that would leak internals.
+// Message goes to the client verbatim, so never pass internal error details.
 class AppError extends Error {
     constructor(statusCode, message) {
         super(message);

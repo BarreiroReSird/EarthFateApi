@@ -5,22 +5,13 @@ const {
     GOOGLE_SERVICE_ACCOUNT_JSON,
 } = require('../config');
 
-// The spreadsheet is the database, so the schema has to be written down
-// somewhere both sides agree on. It lives here as "tab name + header row",
-// which is the whole of it: the columns are already fixed by what routes/ uses,
-// and the first connection creates whatever is missing. An empty spreadsheet is
-// enough to boot, there is no migration to run.
+// Tab name + header row. Missing tabs are created on first connection.
 const TABLES = {
     users: ['id', 'username', 'password'],
     characters: ['id', 'name', 'atk', 'intelligence', 'health', 'isMonster', 'img', 'idPlayer'],
 };
 
-// The Sheets API answers with formatted values by default, so every cell comes
-// back as text: 15 arrives as "15" and a boolean as "TRUE". The routes hand
-// these objects to clients as JSON, where atk has to be a number and isMonster
-// a boolean, so each row is converted on the way out instead of trusting the
-// cell type. A blank cell reads as 0/false rather than NaN, because the callers
-// do arithmetic on these values.
+// Sheets returns formatted cells as text, so rows are converted on the way out.
 const readString = (value) => (value === undefined || value === null ? '' : String(value));
 
 const readNumber = (value) => {
@@ -51,12 +42,7 @@ const toCharacter = (row) => ({
     idPlayer: readString(row.get('idPlayer')),
 });
 
-// The connection is built on the first query rather than when this file is
-// required. Three things depend on that: `jest.mock('../utils/store')` loads
-// this module to discover its shape, and the test suite must not need Google
-// to be reachable; the Sheets library cannot be loaded by Jest at all (see
-// openDocument); and a missing configuration is reported on the first request
-// with a message that says what to fix, instead of crashing at boot.
+// Lazy so tests can load this module without a Google connection.
 let documentPromise = null;
 
 const serviceAccountCredentials = () => {
@@ -86,10 +72,7 @@ const serviceAccountCredentials = () => {
     };
 };
 
-// A blank tab has no header row to read, and loadHeaderRow reports that as an
-// error rather than as "nothing here yet". Only those two messages mean the tab
-// is empty: any other failure (a network hiccup, a rate limit) is re-thrown
-// instead of being answered by writing a header row over data.
+// Only these two errors mean the tab is empty; anything else is a real failure.
 const isBlankHeaderError = (error) =>
     /No values in the header row|All your header cells are blank/.test(error.message);
 
@@ -104,9 +87,7 @@ const ensureHeader = async (sheet, header) => {
         return;
     }
 
-    // The columns are read by name, so a tab with different headers would
-    // silently return undefined for every field. Failing loudly here turns that
-    // into one message naming both columns instead of an empty API.
+    // Columns are read by name, so wrong headers would silently return undefined.
     if (actual.join('|') !== header.join('|')) {
         throw new Error(
             `The "${sheet.title}" tab has the wrong columns. Expected: ${header.join(', ')}. Found: ${actual.filter(Boolean).join(', ')}.`,
@@ -124,11 +105,7 @@ const ensureTable = async (doc, title, header) => {
 };
 
 const openDocument = async () => {
-    // Required here rather than at the top of the file for the same reason the
-    // connection is lazy: google-spreadsheet pulls in `ky`, which is ESM-only,
-    // and Jest's CommonJS loader cannot parse it. The tests load this module to
-    // mock it, so requiring the library at module scope would fail the whole
-    // suite before a single assertion ran.
+    // Lazy require: google-spreadsheet pulls in ESM-only deps that Jest cannot load.
     const { GoogleSpreadsheet } = require('google-spreadsheet');
     const { JWT } = require('google-auth-library');
 
@@ -153,8 +130,7 @@ const openDocument = async () => {
 const getDocument = () => {
     if (!documentPromise) {
         documentPromise = openDocument().catch((error) => {
-            // A connection that failed once must not poison the process: drop
-            // it so the next request tries again, then let this one see why.
+            // Don't cache a failed connection; retry on the next request.
             documentPromise = null;
             throw error;
         });
@@ -170,8 +146,7 @@ const getTable = async (title) => {
 
 const readRows = async (title) => {
     const sheet = await getTable(title);
-    // The whole tab is read in one request. At this size that is a few hundred
-    // bytes, and the row interface has no "where id = ?" to use instead.
+    // The row API has no query support, so read the tab and filter here.
     const rows = await sheet.getRows();
 
     // Sheets pads the range out to the last row it knows about, so blank rows
@@ -179,15 +154,6 @@ const readRows = async (title) => {
     return rows.filter((row) => row.get('id'));
 };
 
-/**
- * Look up a user by exact username.
- *
- * @param {string} username
- * @returns {Promise<object|null>} The user row, or `null` when there is no
- *   match. The row includes the `password` column; login needs it for the bcrypt
- *   comparison, signup reads only the existence.
- * @throws {Error} Any failure to reach the spreadsheet or to read the tab.
- */
 async function findUserByUsername(username) {
     const rows = await readRows('users');
     const row = rows.find((candidate) => readString(candidate.get('username')) === username);
@@ -195,17 +161,6 @@ async function findUserByUsername(username) {
     return row ? toUser(row) : null;
 }
 
-/**
- * Insert a new user.
- *
- * @param {{id: string, username: string, password: string}} user The caller
- *   supplies the generated `id` and the bcrypt hash, so plaintext never reaches
- *   this file.
- * @returns {Promise<object>} The inserted row.
- * @throws {Error} Any failure to reach the spreadsheet. A spreadsheet has no
- *   unique constraint, so a duplicate username is not detected here: routes/auth.js
- *   looks the name up first, which is what answers a second signup with 409.
- */
 async function createUser(user) {
     const sheet = await getTable('users');
     const row = await sheet.addRow(user);
@@ -213,13 +168,6 @@ async function createUser(user) {
     return toUser(row);
 }
 
-/**
- * Look up a character by id.
- *
- * @param {string} id
- * @returns {Promise<object|null>} The character row, or `null` when absent.
- * @throws {Error} Any failure to reach the spreadsheet or to read the tab.
- */
 async function findCharacter(id) {
     const rows = await readRows('characters');
     const row = rows.find((candidate) => readString(candidate.get('id')) === id);
@@ -227,13 +175,6 @@ async function findCharacter(id) {
     return row ? toCharacter(row) : null;
 }
 
-/**
- * List every character a player owns, ordered by name.
- *
- * @param {string} idPlayer
- * @returns {Promise<object[]>} Empty array when the player has no characters.
- * @throws {Error} Any failure to reach the spreadsheet or to read the tab.
- */
 async function findCharactersByPlayer(idPlayer) {
     const rows = await readRows('characters');
     const owned = rows
@@ -243,13 +184,6 @@ async function findCharactersByPlayer(idPlayer) {
     return owned.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/**
- * Pick one random character from the whole tab.
- *
- * @returns {Promise<object|null>} `null` when there are no characters.
- *   Callers fall back to a default character.
- * @throws {Error} Any failure to reach the spreadsheet or to read the tab.
- */
 async function getRandomCharacter() {
     const rows = await readRows('characters');
     if (rows.length === 0) return null;
@@ -257,15 +191,6 @@ async function getRandomCharacter() {
     return toCharacter(rows[Math.floor(Math.random() * rows.length)]);
 }
 
-/**
- * Insert a character.
- *
- * @param {object} character The caller fills in `id` (a generated uuid),
- *   `idPlayer` and `isMonster` from the server. Nothing here reads the request
- *   body, which is what keeps those three fields out of the caller's reach.
- * @returns {Promise<object>} The inserted row.
- * @throws {Error} Any failure to reach the spreadsheet.
- */
 async function createCharacter(character) {
     const sheet = await getTable('characters');
     const row = await sheet.addRow(character);
@@ -273,18 +198,7 @@ async function createCharacter(character) {
     return toCharacter(row);
 }
 
-/**
- * Apply a partial update to a character.
- *
- * @param {string} id
- * @param {object} fields The subset of columns to change. The caller builds it
- *   field by field; never pass the request body straight through.
- * @returns {Promise<object>} The updated row.
- * @throws {Error} Any failure to reach the spreadsheet. Unlike findCharacter,
- *   an update that matches no row throws rather than returning null: it is a bug
- *   upstream (routes/ already looked the character up), not a lookup miss, so it
- *   is allowed to surface as a 500.
- */
+// A missing row here is a bug upstream, not a lookup miss.
 async function updateCharacter(id, fields) {
     const rows = await readRows('characters');
     const row = rows.find((candidate) => readString(candidate.get('id')) === id);
@@ -297,14 +211,6 @@ async function updateCharacter(id, fields) {
     return toCharacter(row);
 }
 
-/**
- * Delete a character.
- *
- * @param {string} id
- * @returns {Promise<void>} Resolves even when no row matched, so deleting an
- *   already-deleted id is not an error.
- * @throws {Error} Any failure to reach the spreadsheet.
- */
 async function deleteCharacter(id) {
     const rows = await readRows('characters');
     const row = rows.find((candidate) => readString(candidate.get('id')) === id);

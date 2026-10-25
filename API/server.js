@@ -22,18 +22,14 @@ const healthRoutes = require('./routes/health');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 
-// Building the app inside a function is what lets a test make an app with
-// different settings, instead of having to reload this whole module.
+// Built in a function so tests can pass different settings.
 const createApp = ({ rateLimits = RATE_LIMITS, trustProxy = TRUST_PROXY } = {}) => {
     const app = express();
 
-    // Without this the client IP is the reverse proxy's own address, so every
-    // visitor would share a single rate-limit bucket. See .env.example.
+    // Required behind a proxy, or every client shares one rate-limit bucket.
     app.set('trust proxy', trustProxy);
 
-    // An empty list means development with nothing configured, where cors
-    // falls back to reflecting any origin. Production cannot reach this: config
-    // refuses to load without an explicit list of https origins.
+    // Empty in development reflects any origin; production requires an explicit list.
     const corsOptions = CORS_ORIGINS.length ? { origin: CORS_ORIGINS } : {};
 
     app.use(
@@ -77,17 +73,11 @@ const createApp = ({ rateLimits = RATE_LIMITS, trustProxy = TRUST_PROXY } = {}) 
             standardHeaders: 'draft-7',
             legacyHeaders: false,
             message: { error: message },
-            // Log a loud error when the proxy configuration makes these limits
-            // meaningless. It does not stop the request, so watch the logs for it.
+            // Log a warning if the proxy setup makes these limits useless.
             validate: { trustProxy: true, xForwardedForHeader: true },
         });
 
-    // An /auth request runs through both limiters in series: each one counts
-    // the request, and whichever exceeds its limit first is the one that
-    // answers, with its own message. With the defaults the auth limit (10) is
-    // the lower of the two, so that is the message a user actually sees. The
-    // general limiter is registered first, so it would win if it were the
-    // stricter one.
+    // /auth goes through both; the first limit to trip sends its own message.
     app.use(buildLimiter(rateLimits.GENERAL, 'Too many requests, please try again later.'));
     app.use(
         `${API_PREFIX}/auth`,
@@ -122,9 +112,7 @@ const startServer = () => {
         logger.info(`   DELETE http://localhost:${PORT}${API_PREFIX}/characters/:id`);
     });
 
-    // Node does not wait for open requests on its own: on SIGTERM (what a host
-    // sends during a rolling deploy) the process would drop whatever was still
-    // in flight. Stopping the listener first lets those finish.
+    // Stop accepting connections first so in-flight requests can finish.
     const shutdown = (signal) => {
         logger.info(`${signal} received, waiting for open requests before exiting...`);
 
