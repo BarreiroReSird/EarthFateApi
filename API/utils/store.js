@@ -144,14 +144,49 @@ const getTable = async (title) => {
     return doc.sheetsByTitle[title];
 };
 
+// Sheets has no transactions and every read pulls the whole tab, so two
+// guards keep the datastore sane at this scale:
+//
+// 1) A short-lived row cache collapses bursts of reads (a PATCH does a
+//    lookup plus an update = two full-tab scans otherwise). Any write
+//    invalidates the affected table, so cached rows never outlive a change
+//    made through this process. Another process could still write behind
+//    our back — the TTL bounds that staleness window.
+const ROW_CACHE_TTL_MS = 2000;
+const rowCache = new Map();
+
+const invalidateTable = (title) => rowCache.delete(title);
+
 const readRows = async (title) => {
+    const cached = rowCache.get(title);
+    if (cached && cached.expiresAt > Date.now()) return cached.rows;
+
     const sheet = await getTable(title);
     // The row API has no query support, so read the tab and filter here.
     const rows = await sheet.getRows();
 
     // Sheets pads the range out to the last row it knows about, so blank rows
     // come back as row objects with no id. They are padding, not data.
-    return rows.filter((row) => row.get('id'));
+    const dataRows = rows.filter((row) => row.get('id'));
+
+    rowCache.set(title, { rows: dataRows, expiresAt: Date.now() + ROW_CACHE_TTL_MS });
+    return dataRows;
+};
+
+// 2) A per-table promise queue serializes read-modify-write cycles, so two
+//    concurrent updates can't interleave a stale read with a save. In-process
+//    only — two API instances can still race, which is accepted at this scale.
+const tableQueues = new Map();
+
+const withTableLock = (title, fn) => {
+    const previous = tableQueues.get(title) || Promise.resolve();
+    const current = previous.then(() => fn());
+    // Keep the chain alive even when fn rejects; callers still see the error.
+    tableQueues.set(
+        title,
+        current.catch(() => {}),
+    );
+    return current;
 };
 
 async function findUserByUsername(username) {
@@ -164,6 +199,7 @@ async function findUserByUsername(username) {
 async function createUser(user) {
     const sheet = await getTable('users');
     const row = await sheet.addRow(user);
+    invalidateTable('users');
 
     return toUser(row);
 }
@@ -194,30 +230,37 @@ async function getRandomCharacter() {
 async function createCharacter(character) {
     const sheet = await getTable('characters');
     const row = await sheet.addRow(character);
+    invalidateTable('characters');
 
     return toCharacter(row);
 }
 
 // A missing row here is a bug upstream, not a lookup miss.
 async function updateCharacter(id, fields) {
-    const rows = await readRows('characters');
-    const row = rows.find((candidate) => readString(candidate.get('id')) === id);
+    return withTableLock('characters', async () => {
+        const rows = await readRows('characters');
+        const row = rows.find((candidate) => readString(candidate.get('id')) === id);
 
-    if (!row) throw new Error(`updateCharacter: no character with id "${id}"`);
+        if (!row) throw new Error(`updateCharacter: no character with id "${id}"`);
 
-    row.assign(fields);
-    await row.save();
+        row.assign(fields);
+        await row.save();
+        invalidateTable('characters');
 
-    return toCharacter(row);
+        return toCharacter(row);
+    });
 }
 
 async function deleteCharacter(id) {
-    const rows = await readRows('characters');
-    const row = rows.find((candidate) => readString(candidate.get('id')) === id);
+    return withTableLock('characters', async () => {
+        const rows = await readRows('characters');
+        const row = rows.find((candidate) => readString(candidate.get('id')) === id);
 
-    if (!row) return;
+        if (!row) return;
 
-    await row.delete();
+        await row.delete();
+        invalidateTable('characters');
+    });
 }
 
 module.exports = {

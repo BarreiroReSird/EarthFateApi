@@ -2,12 +2,6 @@
 
 ## Priority 1: Make the game work with the API
 
-- [ ] Connect the Angular game to the new API endpoints
-- [ ] Update `logins.service.ts` to use JSON bodies instead of FormData
-- [ ] Update field names from Portuguese to English (int -> intelligence, vida -> health)
-- [ ] Implement JWT token storage and Authorization header
-- [ ] Update response format handling (remove code/data wrapper)
-- [ ] Fix `isMonset` typo in the game (currently `isMonster` in API)
 - [ ] Test full flow: signup, login, create, list, random, patch, delete
 
 ## Priority 2: Database and validation
@@ -59,6 +53,11 @@
 
 ## Completed
 
+- [x] Connect the Angular game to the new API endpoints
+- [x] Update `logins.service.ts` to use JSON bodies instead of FormData
+- [x] Implement JWT token storage and Authorization header
+- [x] Update response format handling (remove code/data wrapper)
+- [x] Fix `isMonset` typo in the game (currently `isMonster` in API)
 - [x] Choose Google Sheets as database
 - [x] Define schema in `utils/store.js`
 - [x] Implement `utils/store.js` with Google Sheets API
