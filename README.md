@@ -1,114 +1,65 @@
 # EarthFateApi
 
-Backend API for EarthFateGame. The game lost access to its original API, so I am rebuilding the backend from scratch.
+The backend that powers [EarthFateGame](https://github.com/BarreiroReSird/EarthFateGame), a free browser RPG. This repository is the REST API: user accounts, character stats, and the random opponents you battle.
 
-**About this project:** This is a personal project to revive a game I built when I started studying programming. The original API is no longer available, so I am taking the chance to improve the code, add proper structure, and include professional features (auth, persistence, tests).
+**Stack:** Node.js, Express 5, JWT + bcrypt auth, Google Sheets as the datastore, Jest tests.
 
-Related project: https://github.com/BarreiroReSird/EarthFateGame
+## What this is & how the two repos connect
 
-## Stack
+This repository is the **API server**. The game client lives in the companion repository **EarthFateGame** (Angular). They are separate on purpose: the frontend is a static app that can be hosted anywhere, while this backend owns authentication, persistence and game rules, and can be deployed, tested and evolved on its own schedule.
 
-- express - Web framework
-- helmet - Security headers
-- cors - CORS configuration
-- bcrypt - Password hashing
-- jsonwebtoken - JWT authentication
-- express-rate-limit - Rate limiting
-- google-spreadsheet - Database (Google Sheets)
-- jest - Testing framework
+The game calls this API at `/api/v1`. The endpoint tables below are the exact contract.
 
-## Setup
+## Why it exists & the comeback story
 
-### Prerequisites
+EarthFate began as a learning project with a small PHP backend. That API eventually disappeared and the game became unplayable. This repository is the rebuild: a clean REST API with proper authentication, input validation, security headers, rate limits and tests. It is a chance to apply professional backend practices to a project small enough to explain end to end.
 
-- Node.js v22 or higher
-- npm
-- Google account for the database
+## Try it (non-technical / beginners)
 
-### Installation
+> **Honest heads-up:** the API does not start with one click. It needs **Node.js** installed and, the part that trips people up, a **Google account** so it can use a Google Sheet as its database. Plan for about 10 minutes of one-time setup. The comments in `.env.example` explain each value; the short version:
 
-```bash
-npm install
-cp .env.example .env
-```
+1. Install **Node.js** (LTS) from https://nodejs.org
+2. Clone this repo and the game repo side by side
+3. `npm install`
+4. Copy `.env.example` to `.env` and fill in the Google credentials plus a `JWT_SECRET`
+5. `npm run seed` once to insert the starter monsters
+6. `npm start`. The API listens on http://localhost:3000
 
-### Running
+Then start the game. `npm run start:all` inside EarthFateGame also boots the API for you, if the repos are siblings.
 
-Production:
-```bash
-npm start
-```
+## Technical overview (for developers & recruiters)
 
-Development (auto-restart):
-```bash
-npm run dev
-```
+### Stack
 
-The API runs at `http://localhost:3000`
+| Concern | Choice |
+|---|---|
+| Framework | express 5 |
+| Auth | jsonwebtoken (JWT, 24h default) + bcrypt password hashes |
+| Security | helmet, cors (strict origin list in prod), express-rate-limit |
+| Datastore | google-spreadsheet: two tabs (`users`, `characters`) behind `API/utils/store.js` |
+| Tests | jest + supertest (store mocked; 98 tests) |
+| Quality | eslint + prettier, CommonJS, Node 22+ |
 
-### Environment Variables
+### Endpoints
 
-| Variable | Description |
-|----------|-------------|
-| `PORT` | Server port (default: 3000) |
-| `GOOGLE_SHEET_ID` | Spreadsheet ID from URL |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Service account email |
-| `GOOGLE_PRIVATE_KEY` | Service account private key |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Full key file JSON (alternative) |
-| `JWT_SECRET` | JWT signing secret |
-| `BCRYPT_SALT_ROUNDS` | Bcrypt salt rounds |
-| `CORS_ORIGIN` | Allowed CORS origins (comma separated) |
-| `RATE_LIMIT_GENERAL_MAX` | Requests per 15 min (default: 300) |
-| `RATE_LIMIT_AUTH_MAX` | Auth requests per 15 min (default: 25) |
-| `TRUST_PROXY` | Number of reverse proxies (default: false) |
-| `HSTS_INCLUDE_SUBDOMAINS` | HSTS for subdomains (default: false) |
-| `HSTS_PRELOAD` | HSTS preload (default: false) |
-
-Set `TRUST_PROXY` to the exact number of proxies. Without this, rate limiting shares one bucket across all users.
-
-### Available Scripts
-
-| Command | Description |
-|---------|-------------|
-| `npm start` | Run the API |
-| `npm run dev` | Run with auto-restart |
-| `npm run seed` | Insert monsters into spreadsheet |
-| `npm test` | Run tests |
-| `npm run test:coverage` | Run tests with coverage |
-| `npm run lint` | Run ESLint |
-| `npm run format` | Format code with Prettier |
-
-## Endpoints
-
-All routes use `/api/v1` prefix.
-
-### General
-
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| GET | `/health` | No | Health check |
-
-### Authentication
+All routes use the `/api/v1` prefix. `GET /health` (no prefix) reports `{ "status": "ok" }`.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | POST | `/api/v1/auth/signup` | No | Register user |
 | POST | `/api/v1/auth/login` | No | Login |
-
-### Characters
-
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| GET | `/api/v1/characters/random` | No | Random character |
-| GET | `/api/v1/characters` | Yes | List user characters |
+| GET | `/api/v1/characters/random` | No | Random character (monster or player) |
+| GET | `/api/v1/characters` | Yes | List caller's characters |
 | POST | `/api/v1/characters` | Yes | Create character |
 | GET | `/api/v1/characters/:id` | No | Get character by ID |
-| PATCH | `/api/v1/characters/:id` | Yes | Update character |
-| DELETE | `/api/v1/characters/:id` | Yes | Delete character |
+| PATCH | `/api/v1/characters/:id` | Yes | Update own character |
+| DELETE | `/api/v1/characters/:id` | Yes | Delete own character |
 
-### Request Bodies
+Ownership is enforced on writes: a write to another player's character returns **404**, not 403, so the API never confirms the character exists.
 
-**POST /api/v1/characters:**
+### Request bodies
+
+**POST /api/v1/characters**
 
 | Field | Type | Required | Rules |
 |-------|------|----------|-------|
@@ -116,102 +67,73 @@ All routes use `/api/v1` prefix.
 | atk | number | Yes | 0-100 |
 | intelligence | number | Yes | 0-100 |
 | health | number | Yes | 1-500 |
-| isMonster | boolean | No | Ignored |
+| isMonster | boolean | No | Ignored. Monsters only come from seeds |
 
-**PATCH /api/v1/characters/:id:** At least one field required. id, idPlayer, isMonster and img are not editable.
+**PATCH /api/v1/characters/:id**: at least one of `name`, `atk`, `intelligence`, `health`. `id`, `idPlayer`, `isMonster`, `img` are not editable.
 
-**POST /api/v1/auth/signup and /api/v1/auth/login:**
+**POST /api/v1/auth/signup and /api/v1/auth/login**
 
 | Field | Type | Rules |
 |-------|------|-------|
 | username | string | 3-30 characters, unique |
 | password | string | 8+ characters |
 
-### Response Format
+### Responses
 
-Success returns the resource directly:
-
-```json
-{
-    "id": "uuid",
-    "username": "testuser",
-    "token": "<JWT>"
-}
-```
-
-Character response:
+Success returns the resource directly, with no envelope:
 
 ```json
-{
-    "id": "uuid",
-    "name": "Conan",
-    "atk": 60,
-    "intelligence": 40,
-    "health": 250,
-    "isMonster": false,
-    "img": "hero.png",
-    "idPlayer": "uuid"
-}
+{ "id": "uuid", "username": "testuser", "token": "<JWT>" }
 ```
-
-Error response:
 
 ```json
-{
-    "error": "Character not found"
-}
+{ "id": "uuid", "name": "Conan", "atk": 60, "intelligence": 40, "health": 250, "isMonster": false, "img": "hero.png", "idPlayer": "uuid" }
 ```
 
-### Status Codes
+Errors use `{ "error": "message" }`.
 
-- 200 OK
-- 201 Created
-- 204 No Content (delete)
-- 400 validation error, malformed id or JSON
-- 401 missing or invalid token
-- 404 unknown route, character not found, or character owned by another user
-- 409 username already taken
-- 413 payload above 10kb limit
-- 429 rate limit reached
-- 500 internal error
+| Status | Meaning |
+|--------|---------|
+| 200 / 201 / 204 | OK / created / deleted |
+| 400 | validation error, malformed id or JSON |
+| 401 | missing or invalid token |
+| 404 | unknown route, or character not found / not yours |
+| 409 | username already taken |
+| 413 | body above 10kb limit |
+| 429 | rate limit reached |
+| 500 | internal error |
 
-## Project Structure
+### Persistence
+
+`API/utils/store.js` is the **only** file that talks to Google Sheets. The rest of the API sees plain functions (`findUserByUsername`, `createCharacter`, and so on). Two tabs act as tables: `users` and `characters`. Reads are briefly cached and read-modify-write operations are serialized per table, which keeps the spreadsheet usable at demo scale. A move to SQLite or Postgres later means a rewrite of that one file.
+
+### Configuration
+
+Copy `.env.example` to `.env`. Key variables: `PORT`, `JWT_SECRET`, `BCRYPT_SALT_ROUNDS`, `CORS_ORIGIN`, `GOOGLE_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`/`GOOGLE_PRIVATE_KEY` (or `GOOGLE_SERVICE_ACCOUNT_JSON`), `RATE_LIMIT_*`, `TRUST_PROXY`, `HSTS_*`. In production the app **refuses to boot** with a missing or fallback `JWT_SECRET`, a wildcard `CORS_ORIGIN`, or a non-HTTPS origin. Misconfiguration fails fast at boot, so problems surface before deploy.
+
+### Scripts
+
+| Command | Description |
+|---------|-------------|
+| `npm start` | Run the API |
+| `npm run dev` | Run with auto-restart (nodemon) |
+| `npm run seed` | Insert starter monsters (idempotent) |
+| `npm test` | Jest suite: 98 tests for auth, ownership, validation, rate limits, headers |
+| `npm run lint` / `npm run format` | ESLint / Prettier |
+
+### Project structure
 
 ```
 API/
-├── config/
-│   └── index.js              # Configuration
-├── server.js                 # Entry point
-├── routes/
-│   ├── auth.js               # Auth routes
-│   ├── characters.js         # Character routes
-│   └── health.js             # Health check
-├── utils/
-│   ├── appError.js           # Error with HTTP status
-│   ├── store.js              # Database access
-│   ├── validators.js         # Input validation
-│   └── logger.js             # Logging
-├── scripts/
-│   └── seed.js               # Seed monsters
-├── tests/
-│   ├── setupEnv.js           # Test environment
-│   └── api.test.js           # HTTP tests
-└── middleware/
-    ├── authMiddleware.js     # JWT auth
-    ├── notFound.js           # 404 handler
-    └── errorHandler.js       # Error handler
+├── config/index.js        # env parsing + production fail-fast checks
+├── server.js              # entry point, middleware pipeline, graceful shutdown
+├── routes/                # auth.js, characters.js, health.js
+├── middleware/            # authMiddleware, errorHandler, notFound
+├── utils/                 # store.js (Sheets), validators.js, appError.js, logger.js
+├── scripts/seed.js        # monster seed data
+└── tests/                 # supertest HTTP tests + unit tests
 ```
 
-## Breaking Changes
+### Current state & known gaps
 
-Old endpoints moved to `/api/v1` prefix with RESTful paths. The Angular client needs to update its service calls. See TASKS.md for details.
-
-## Tests
-
-Run the test suite:
-
-```bash
-npm test
-```
-
-Tests cover auth, permissions, validation, rate limiting and error responses. They use their own environment and mock the database.
+It works locally and its test suite passes. Honest backlog: no account lockout or token revocation yet, in-memory rate limits (single instance), a login timing side channel, and the Sheets datastore ceiling described above. `TASKS.md` tracks the public roadmap; deeper security notes stay in private docs.
